@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-XRGURyWRIBBsaFDtbS0h3feevmk9EKgHmv55TdtEzxM='; style-src 'unsafe-inline'; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9D3iTSGWr0PCpd6DgrwM0DLDKssVCJfv4AOhHPlBCrM='; style-src 'unsafe-inline'; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Jarvis · Aprobar</title>
@@ -22,6 +22,9 @@
   #si { background: #19b3e0; color: #021018; font-weight: 700; }
   #no { background: #24323b; color: #ffb4b4; }
   #estado { min-height: 1.4em; color: #9fdcef; }
+  #copiar { background: #19b3e0; color: #021018; font-weight: 700; }
+  #codigo { width: 100%; box-sizing: border-box; margin-top: 10px; height: 4.5em; font: .7rem monospace; color: #9fdcef;
+            background: #02101a; border: 1px solid #1f6f8b; border-radius: 8px; resize: none; }
   .oculto { display: none; }
 </style>
 </head>
@@ -33,6 +36,8 @@
   <button id="si" class="oculto">Aprobar con mi huella</button>
   <button id="no" class="oculto">Denegar</button>
   <p id="estado"></p>
+  <button id="copiar" class="oculto">Copiar y volver a Discord</button>
+  <textarea id="codigo" class="oculto" readonly></textarea>
 </main>
 <script>
 (() => {
@@ -48,10 +53,24 @@
     history.replaceState(null, '', location.pathname);
   } catch (e) { $('que').textContent = 'Enlace no válido. Pídele a Jarvis uno nuevo.'; return; }
   if (!/^[A-Za-z0-9_-]{10,64}$/.test(d.t || '') || !/^[A-Za-z0-9_-]{6,30}$/.test(d.n || '')) { $('que').textContent = 'Enlace no válido.'; return; }
+  // Plan A: la firma va sola a Jarvis por ntfy. Plan B (si ntfy no deja publicar desde la web): un código que pegas
+  // tú en el privado de Discord. El código es solo la firma: sin la clave del móvil no sirve, y caduca en 2 min.
   const mandar = async (cuerpo) => {
     cuerpo.n = d.n;
-    const r = await fetch('https://ntfy.sh/' + d.t, { method: 'POST', body: JSON.stringify(cuerpo) });
-    if (!r.ok) throw new Error('ntfy ' + r.status);
+    try {
+      const r = await fetch('https://ntfy.sh/' + d.t, { method: 'POST', body: JSON.stringify(cuerpo) });
+      if (r.ok) return true;
+    } catch (e) { /* bloqueado o sin red: plan B */ }
+    const txt = 'JARVIS-HUELLA:' + enc(new TextEncoder().encode(JSON.stringify(cuerpo)));
+    $('codigo').value = txt;
+    $('codigo').classList.remove('oculto');
+    $('copiar').classList.remove('oculto');
+    $('copiar').onclick = async () => {
+      try { await navigator.clipboard.writeText(txt); } catch (e) { $('codigo').select(); document.execCommand('copy'); }
+      $('estado').textContent = 'Copiado. Pégalo en el privado de Jarvis en Discord.';
+      setTimeout(() => { location.href = 'https://discord.com/channels/@me'; }, 400);
+    };
+    return false;
   };
   const fin = (txt) => { $('si').classList.add('oculto'); $('no').classList.add('oculto'); $('estado').textContent = txt; };
   $('que').textContent = d.m || 'Jarvis pide tu aprobación';
@@ -67,9 +86,9 @@
         o.user.id = dec(o.user.id);
         (o.excludeCredentials || []).forEach((c) => { c.id = dec(c.id); });
         const c = await navigator.credentials.create({ publicKey: o });
-        await mandar({ r: { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {},
+        const ok = await mandar({ r: { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {},
           response: { clientDataJSON: enc(c.response.clientDataJSON), attestationObject: enc(c.response.attestationObject) } } });
-        fin('Huella registrada. Ya puedes cerrar esta página.');
+        fin(ok ? 'Huella registrada. Ya puedes cerrar esta página.' : 'Huella puesta. Falta un paso: copia este código y pégalo en el privado de Jarvis.');
       } else {
         const o = { challenge: dec(d.c), rpId: location.hostname, userVerification: 'required', timeout: 120000,
           allowCredentials: (d.i || []).map((id) => ({ type: 'public-key', id: dec(id) })) };
@@ -77,12 +96,13 @@
         const resp = { clientDataJSON: enc(c.response.clientDataJSON), authenticatorData: enc(c.response.authenticatorData),
           signature: enc(c.response.signature) };
         if (c.response.userHandle) resp.userHandle = enc(c.response.userHandle);
-        await mandar({ r: { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, response: resp } });
-        fin('Aprobado. Vuelve a Discord.');
+        const ok = await mandar({ r: { id: c.id, rawId: enc(c.rawId), type: c.type, clientExtensionResults: {}, response: resp } });
+        fin(ok ? 'Aprobado. Vuelve a Discord.' : 'Huella correcta. Falta un paso: pulsa el botón y pega el código en el privado de Jarvis.');
       }
     } catch (e) { $('estado').textContent = 'No se pudo: ' + (e && e.name === 'NotAllowedError' ? 'cancelado o caducado.' : e.message); }
   };
-  $('no').onclick = async () => { try { await mandar({ d: 1 }); fin('Denegado. Jarvis no hará nada.'); } catch (e) { $('estado').textContent = 'No se pudo avisar a Jarvis.'; } };
+  $('no').onclick = async () => { const ok = await mandar({ d: 1 });
+    fin(ok ? 'Denegado. Jarvis no hará nada.' : 'Denegado. Si no pegas el código, Jarvis tampoco hará nada: caduca en 2 minutos.'); };
 })();
 </script>
 </body>
