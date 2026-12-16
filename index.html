@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-9D3iTSGWr0PCpd6DgrwM0DLDKssVCJfv4AOhHPlBCrM='; style-src 'unsafe-inline'; connect-src https://ntfy.sh; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-lf485XGT4kQID7cQMMFVVyOHL2eE4P4MZvK6FqAD9Kg='; style-src 'unsafe-inline'; connect-src https://ntfy.sh https://discord.com; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex">
 <title>Jarvis · Aprobar</title>
@@ -52,16 +52,26 @@
     d = JSON.parse(new TextDecoder().decode(dec(location.hash.slice(1))));
     history.replaceState(null, '', location.pathname);
   } catch (e) { $('que').textContent = 'Enlace no válido. Pídele a Jarvis uno nuevo.'; return; }
-  if (!/^[A-Za-z0-9_-]{10,64}$/.test(d.t || '') || !/^[A-Za-z0-9_-]{6,30}$/.test(d.n || '')) { $('que').textContent = 'Enlace no válido.'; return; }
+  if (!(/^[A-Za-z0-9_-]{10,64}$/.test(d.t || '') || d.w) || !/^[A-Za-z0-9_-]{6,30}$/.test(d.n || '')) { $('que').textContent = 'Enlace no válido.'; return; }
   // Plan A: la firma va sola a Jarvis por ntfy. Plan B (si ntfy no deja publicar desde la web): un código que pegas
   // tú en el privado de Discord. El código es solo la firma: sin la clave del móvil no sirve, y caduca en 2 min.
+  const BOT = '1582782117417586771';
   const mandar = async (cuerpo) => {
     cuerpo.n = d.n;
-    try {
-      const r = await fetch('https://ntfy.sh/' + d.t, { method: 'POST', body: JSON.stringify(cuerpo) });
-      if (r.ok) return true;
-    } catch (e) { /* bloqueado o sin red: plan B */ }
     const txt = 'JARVIS-HUELLA:' + enc(new TextEncoder().encode(JSON.stringify(cuerpo)));
+    if (/^[0-9]{5,25}\/[A-Za-z0-9_-]{30,100}$/.test(d.w || '')) {     // tu servidor de Discord (webhook)
+      try {
+        const r = await fetch('https://discord.com/api/webhooks/' + d.w, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content: '<@' + BOT + '> ' + txt, allowed_mentions: { users: [BOT] } }) });
+        if (r.ok) return true;
+      } catch (e) { /* sigue */ }
+    }
+    if (d.t) {
+      try {
+        const r = await fetch('https://ntfy.sh/' + d.t, { method: 'POST', body: JSON.stringify(cuerpo) });
+        if (r.ok) return true;
+      } catch (e) { /* bloqueado o sin red: plan B */ }
+    }
     $('codigo').value = txt;
     $('codigo').classList.remove('oculto');
     $('copiar').classList.remove('oculto');
